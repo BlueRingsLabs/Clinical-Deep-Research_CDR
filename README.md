@@ -83,7 +83,7 @@ closing it is real work waiting to be done.
 
 ## Try it
 
-You need [uv](https://docs.astral.sh/uv/) and Python 3.12. Node 20 is only needed for the UI.
+You need [uv](https://docs.astral.sh/uv/) and Python 3.12. Node 22 is only needed for the UI.
 
 ```bash
 git clone https://github.com/BlueRingsLabs/Clinical-Deep-Research_CDR.git

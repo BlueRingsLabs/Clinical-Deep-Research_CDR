@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `.env.example` covers all eight providers and no longer claims Hugging Face is required.
 - CI: new lint job, mypy explicitly advisory, OpenAPI spec drift check, duplicate integration job removed.
 - Dependabot uses the `uv` ecosystem and groups updates.
+- Node 22 for the UI everywhere (CI, `ui/Dockerfile`, devcontainer, docs). Node 20 is end-of-life and newer UI tooling (`@testing-library/jest-dom` 8) needs Node 22 or later.
 - Code comments no longer reference internal audit documents that were never published.
 - **Figures are built from measured data only.** The per-stage latency chart was drawn from hardcoded numbers (implying ~28 s runs; real runs take 7–27 minutes) and has been replaced by `fig_runs.png`, generated from the real runs' own metadata. `baseline_v0_1` is now labeled unverified. See `docs/evaluation.md`.
 - New README hero (a real claim traced to its snippets and source, from `run_06`) and a redrawn, correct pipeline diagram.

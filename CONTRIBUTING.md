@@ -34,7 +34,7 @@ You don't need to write code. The most valuable things you can do:
 
 ## Setup
 
-You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Python 3.12, and Node 20
+You need [uv](https://docs.astral.sh/uv/getting-started/installation/), Python 3.12, and Node 22
 if you're touching the UI. Or open the repo in a GitHub Codespace, where the devcontainer
 does all of this for you.
 

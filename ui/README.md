@@ -27,7 +27,7 @@ This is a React/TypeScript frontend that provides an evidence-first interface fo
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22+
 - npm
 
 ### Installation
