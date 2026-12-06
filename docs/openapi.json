@@ -49,7 +49,7 @@
                   "summary": "Start a clinical evidence run",
                   "description": "Synthetic example; the run is processed asynchronously.",
                   "value": {
-                    "research_question": "In adults with type 2 diabetes treated with basal insulin, does real-time continuous glucose monitoring compared with self-monitoring of blood glucose reduce HbA1c after 6 months?",
+                    "research_question": "In adults with poorly controlled type 2 diabetes treated with basal insulin without prandial insulin, does real-time continuous glucose monitoring compared with blood glucose meter monitoring reduce HbA1c at 8 months?",
                     "max_results": 100,
                     "output_formats": [
                       "markdown",
@@ -700,19 +700,19 @@
                 "examples": {
                   "json-export": {
                     "summary": "JSON report export",
-                    "description": "Synthetic export payload; the actual response is an attachment.",
+                    "description": "Evidence-linked example based on the MOBILE trial. The snippet is an abstract excerpt; record/snippet IDs follow the PubMed format, while run metadata, PRISMA counts, and GRADE certainty are illustrative. The actual response is an attachment.",
                     "value": {
                       "run_id": "a1b2c3d4",
                       "status": "completed",
                       "created_at": "2026-11-02T11:45:00Z",
                       "updated_at": "2026-11-02T12:00:00Z",
                       "pico": {
-                        "population": "Adults with type 2 diabetes using basal insulin",
+                        "population": "Adults with poorly controlled type 2 diabetes treated with basal insulin without prandial insulin",
                         "intervention": "Real-time continuous glucose monitoring",
                         "comparator": "Self-monitoring of blood glucose",
-                        "outcome": "HbA1c change at 6 months",
+                        "outcome": "HbA1c level at 8 months",
                         "study_types": [
-                          "RCT"
+                          "rct"
                         ]
                       },
                       "search_plan": {
@@ -720,17 +720,43 @@
                         "ct_gov_query": "type 2 diabetes continuous glucose monitoring basal insulin"
                       },
                       "prisma_counts": {
-                        "records_identified": 120,
-                        "records_screened": 100,
-                        "records_excluded": 90,
-                        "reports_assessed": 10,
-                        "studies_included": 5
+                        "records_identified": 1,
+                        "records_screened": 1,
+                        "records_excluded": 0,
+                        "reports_assessed": 1,
+                        "studies_included": 1
                       },
-                      "claims": [],
-                      "snippets": [],
-                      "study_cards": [],
+                      "claims": [
+                        {
+                          "claim_id": "claim-mobile-hba1c-8-months",
+                          "claim_text": "In the MOBILE trial, continuous glucose monitoring compared with blood glucose meter monitoring resulted in significantly lower HbA1c levels at 8 months.",
+                          "certainty": "moderate",
+                          "therapeutic_context": "unclassified",
+                          "supporting_snippet_ids": [
+                            "pubmed_34077499_snip_0"
+                          ]
+                        }
+                      ],
+                      "snippets": [
+                        {
+                          "snippet_id": "pubmed_34077499_snip_0",
+                          "record_id": "pubmed_34077499",
+                          "pmid": "34077499",
+                          "doi": "10.1001/jama.2021.7444",
+                          "text": "CGM, as compared with BGM monitoring, resulted in significantly lower HbA1c levels at 8 months.",
+                          "section": "abstract"
+                        }
+                      ],
+                      "study_cards": [
+                        {
+                          "study_id": "pubmed_34077499",
+                          "title": "Effect of Continuous Glucose Monitoring on Glycemic Control in Patients With Type 2 Diabetes Treated With Basal Insulin: A Randomized Clinical Trial",
+                          "study_type": "rct",
+                          "sample_size": 175
+                        }
+                      ],
                       "hypotheses": [],
-                      "answer": "Illustrative synthetic summary."
+                      "answer": "In the MOBILE trial, continuous glucose monitoring compared with blood glucose meter monitoring resulted in significantly lower HbA1c levels at 8 months."
                     }
                   }
                 }
