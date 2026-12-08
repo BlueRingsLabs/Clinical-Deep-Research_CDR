@@ -190,6 +190,65 @@ class TestOpenAPIEndpoints:
         # POST should have a requestBody
         assert "requestBody" in create or "200" in create.get("responses", {})
 
+    def test_primary_endpoints_include_examples(self, schema):
+        """The five most-used endpoints expose examples in OpenAPI."""
+        paths = schema["paths"]
+        create = paths["/api/v1/runs"]["post"]
+        request_examples = create["requestBody"]["content"]["application/json"]["examples"]
+        request_value = request_examples["clinical-question"]["value"]
+        assert "type 2 diabetes" in request_value["research_question"]
+        assert "continuous glucose monitoring" in request_value["research_question"]
+        assert "8 months" in request_value["research_question"]
+        accepted = create["responses"]["202"]["content"]["application/json"]
+        assert accepted["schema"]["$ref"].endswith("/RunResponse")
+        assert accepted["examples"]["accepted"]["value"]["status"] == "pending"
+
+        status_response = paths["/api/v1/runs/{run_id}"]["get"]["responses"]["200"]
+        status_content = status_response["content"]["application/json"]
+        assert status_content["schema"]["$ref"].endswith("/RunStatusResponse")
+        assert status_content["examples"]["pending-run"]["value"]["progress"]["percentage"] == 0
+
+        report_content = paths["/api/v1/runs/{run_id}/report"]["get"]["responses"]["200"][
+            "content"
+        ]["application/json"]
+        assert report_content["schema"]["$ref"].endswith("/ReportResponse")
+        assert report_content["examples"]["available-formats"]["value"]["formats_available"] == [
+            "json",
+            "markdown",
+            "pdf",
+        ]
+
+        health = paths["/api/v1/health"]["get"]["responses"]["200"]["content"]["application/json"]
+        assert health["examples"]["healthy"]["value"]["status"] == "healthy"
+
+        export = paths["/api/v1/runs/{run_id}/export/{format}"]["get"]
+        export_content = export["responses"]["200"]["content"]
+        json_example = export_content["application/json"]["examples"]["json-export"]
+        export_value = json_example["value"]
+        assert export_value["pico"]["outcome"] == "HbA1c level at 8 months"
+        assert export_value["pico"]["study_types"] == ["rct"]
+        assert export_value["prisma_counts"]["studies_included"] == 1
+        claim = export_value["claims"][0]
+        snippet = export_value["snippets"][0]
+        study_card = export_value["study_cards"][0]
+        assert "8 months" in claim["claim_text"]
+        assert "8 months" in export_value["answer"]
+        assert claim["supporting_snippet_ids"] == [snippet["snippet_id"]]
+        assert snippet["record_id"] == "pubmed_34077499"
+        assert snippet["snippet_id"] == "pubmed_34077499_snip_0"
+        assert snippet["section"] == "abstract"
+        assert "lower HbA1c levels at 8 months" in snippet["text"]
+        assert snippet["pmid"] == "34077499"
+        assert study_card["study_type"] == "rct"
+        assert study_card["title"].endswith(": A Randomized Clinical Trial")
+        assert study_card["sample_size"] == 175
+        assert export_content["text/markdown"]["examples"]
+        assert export_content["application/pdf"]["schema"]["format"] == "binary"
+        format_parameter = next(
+            param for param in export["parameters"] if param["name"] == "format"
+        )
+        assert format_parameter["schema"]["examples"] == ["json", "markdown", "pdf"]
+
     def test_all_endpoints_have_responses(self, schema):
         """Every endpoint has at least one response defined."""
         paths = schema["paths"]
