@@ -106,6 +106,17 @@ class TestAllowedDesigns:
     def test_design_allowed_for_harm_questions(self, design, allowed):
         assert design_allowed(design, HARM) is allowed
 
+    def test_rct_is_never_flagged_where_cohorts_are_allowed(self):
+        rct = StudyDesign("experimental", "rct")
+        assert design_allowed(rct, [StudyType.COHORT])
+        assert not design_allowed(rct, [StudyType.CROSS_SECTIONAL])
+
+    def test_other_observational_designs_fail_a_cohort_question(self):
+        assert not design_allowed(
+            StudyDesign("observational", "cross_sectional"), [StudyType.COHORT]
+        )
+        assert not design_allowed(StudyDesign("case_level", "case_series"), [StudyType.COHORT])
+
 
 def record(abstract: str) -> Record:
     return Record(

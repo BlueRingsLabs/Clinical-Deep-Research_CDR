@@ -207,9 +207,11 @@ PRIMARY_STUDY_TYPES = frozenset(
     }
 )
 
-# StudyType values a detected design satisfies.
+# StudyType values a detected design satisfies. An RCT also counts wherever cohort
+# studies are allowed: it follows a defined group forward in time, with the exposure
+# assigned at random, so it is never weaker evidence than a cohort.
 _SATISFIES: dict[str, frozenset[StudyType]] = {
-    "rct": frozenset({StudyType.RCT}),
+    "rct": frozenset({StudyType.RCT, StudyType.COHORT}),
     "non_randomized_trial": frozenset({StudyType.COHORT}),
     "cohort": frozenset({StudyType.COHORT}),
     "prospective": frozenset({StudyType.COHORT}),
