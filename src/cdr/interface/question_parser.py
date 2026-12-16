@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
-from cdr.core.enums import ComparatorSource
+from cdr.core.enums import ComparatorSource, StudyType
 from cdr.core.schemas import PICO
 from cdr.observability.tracer import tracer
 
@@ -48,6 +48,18 @@ CRITICAL RULES FOR COMPARATOR:
    - comparator: null
    - comparator_source: "not_applicable"
 
+QUESTION TYPE (pick exactly one):
+- "therapy": does a treatment or preventive intervention work? (e.g., "Does X reduce Y?")
+- "harm": does an exposure, drug or risk factor cause an adverse outcome?
+- "prognosis": what happens over time to people with a condition, or what predicts it?
+- "diagnosis": how accurate is a test?
+- "prevalence": how common is a condition or practice?
+- "exploratory": open-ended or hypothesis-generating questions (e.g., "Which factors might be
+  involved in X?", "What could plausibly reduce Y?") and questions about mechanisms.
+
+STUDY TYPES: leave "study_types" empty unless the question itself restricts the designs
+(e.g., "in randomized trials", "according to cohort studies"). Then list those designs.
+
 You MUST respond with ONLY this JSON format, no explanations:
 {
     "population": "...",
@@ -55,10 +67,41 @@ You MUST respond with ONLY this JSON format, no explanations:
     "comparator": "...",
     "comparator_source": "user_specified|assumed_from_question|not_applicable",
     "outcome": "...",
-    "study_types": ["RCT"]
+    "question_type": "therapy|harm|prognosis|diagnosis|prevalence|exploratory",
+    "study_types": []
 }
 
 Be specific. Never leave comparator null for efficacy questions - infer "placebo or no treatment" with source "assumed_from_question"."""
+
+
+# =============================================================================
+# QUESTION TYPE -> STUDY DESIGNS
+# =============================================================================
+
+# Primary designs that can answer each kind of question. Reviews are not listed: the
+# gates never accept a systematic review or meta-analysis as a claim's primary evidence.
+# Exploratory questions are not restricted, because hypothesis generation draws on
+# mechanistic, animal and observational work that no single design covers.
+QUESTION_TYPE_STUDY_TYPES: dict[str, list[StudyType]] = {
+    "therapy": [StudyType.RCT],
+    "harm": [StudyType.RCT, StudyType.COHORT, StudyType.CASE_CONTROL],
+    "prognosis": [StudyType.COHORT],
+    "diagnosis": [StudyType.CROSS_SECTIONAL, StudyType.COHORT],
+    "prevalence": [StudyType.CROSS_SECTIONAL, StudyType.COHORT],
+    "exploratory": [],
+}
+# When the model names no known question type, keep the previous behavior.
+DEFAULT_QUESTION_TYPE = "therapy"
+
+
+def study_types_for_question_type(question_type: str | None) -> list[StudyType]:
+    """Study designs suitable for a question type (therapy when unknown)."""
+    key = (question_type or "").strip().lower()
+    if key not in QUESTION_TYPE_STUDY_TYPES:
+        if key:
+            print(f"[QuestionParser] Unknown question type {question_type!r}, using therapy")
+        key = DEFAULT_QUESTION_TYPE
+    return list(QUESTION_TYPE_STUDY_TYPES[key])
 
 
 # =============================================================================
@@ -188,8 +231,6 @@ class QuestionParser:
         # Normalize study_types to lowercase for enum compatibility
         # CRITICAL: Filter out invalid study types to prevent Pydantic validation errors
         # Refs: https://errors.pydantic.dev/2.12/v/enum
-        from cdr.core.enums import StudyType
-
         valid_study_types = {st.value for st in StudyType}
 
         study_types_raw = data.get("study_types", [])
@@ -219,6 +260,12 @@ class QuestionParser:
                         print(
                             f"[QuestionParser] Skipping invalid study type: {st} (normalized: {normalized})"
                         )
+
+        # Designs the question itself named win; otherwise use the question type's.
+        if not study_types:
+            study_types = [
+                st.value for st in study_types_for_question_type(data.get("question_type"))
+            ]
 
         # Parse comparator_source from LLM response
         # CRITICAL: Must track how comparator was determined for semantic coherence

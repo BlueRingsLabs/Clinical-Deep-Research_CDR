@@ -29,6 +29,14 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from cdr.core.study_design import (
+    StudyDesign,
+    classify_study_design,
+    describe_study_types,
+    design_allowed,
+    requires_rct,
+)
+
 if TYPE_CHECKING:
     from cdr.core.schemas import PICO, EvidenceClaim, Record, Snippet
 
@@ -979,43 +987,6 @@ class StudyTypeEnforcementGate:
 
     NAME = "study_type_enforcement"
 
-    # Study type detection patterns
-    EXPERIMENTAL = ["rct", "randomized", "controlled trial", "clinical trial", "randomised"]
-    OBSERVATIONAL = [
-        "cohort",
-        "case-control",
-        "cross-sectional",
-        "observational",
-        "registry",
-        "prospective",
-        "retrospective",
-        "real-world",
-    ]
-    SECONDARY = [
-        "systematic review",
-        "meta-analysis",
-        "review",
-        "umbrella",
-        "narrative review",
-        "scoping review",
-        "pooled analysis",
-    ]
-    CASE_LEVEL = ["case report", "case series", "case study"]
-    LETTERS_EDITORIALS = ["letter", "editorial", "comment", "correspondence"]
-
-    # Map detected types to StudyType enum values
-    TYPE_MAPPING = {
-        "rct": "rct",
-        "randomized controlled trial": "rct",
-        "cohort": "cohort",
-        "case-control": "case_control",
-        "cross-sectional": "cross_sectional",
-        "systematic review": "systematic_review",
-        "meta-analysis": "meta_analysis",
-        "case report": "case_report",
-        "case series": "case_series",
-    }
-
     def __init__(self, strict: bool = True, allow_stratification: bool = True):
         """
         Args:
@@ -1026,72 +997,14 @@ class StudyTypeEnforcementGate:
         self.allow_stratification = allow_stratification
 
     def _detect_study_type(self, record: Record) -> tuple[str | None, str | None]:
-        """
-        Detect study type from record.
-
-        Returns: (category, specific_type)
-        """
-        # Check publication types first (most reliable)
-        for pt in record.publication_type:
-            pt_lower = pt.lower()
-
-            # Letters/editorials - always exclude
-            if any(t in pt_lower for t in self.LETTERS_EDITORIALS):
-                return "letter_editorial", pt_lower
-
-            # Case level - very low quality
-            for case_t in self.CASE_LEVEL:
-                if case_t in pt_lower:
-                    return "case_level", case_t.replace(" ", "_")
-
-            # Experimental
-            if any(exp in pt_lower for exp in self.EXPERIMENTAL):
-                return "experimental", "rct"
-
-            # Secondary
-            if any(sec in pt_lower for sec in self.SECONDARY):
-                specific = next((sec for sec in self.SECONDARY if sec in pt_lower), "secondary")
-                return "secondary", specific.replace(" ", "_")
-
-            # Observational
-            if any(obs in pt_lower for obs in self.OBSERVATIONAL):
-                specific = next(
-                    (obs for obs in self.OBSERVATIONAL if obs in pt_lower), "observational"
-                )
-                return "observational", specific
-
-        # Check title + abstract
-        text = f"{record.title} {record.abstract or ''}".lower()
-
-        # Letters/editorials
-        if any(t in text for t in self.LETTERS_EDITORIALS):
-            return "letter_editorial", "letter"
-
-        # Case level
-        for case_t in self.CASE_LEVEL:
-            if case_t in text:
-                return "case_level", case_t.replace(" ", "_")
-
-        # RCT detection (look for randomization language)
-        if "randomized" in text or "randomised" in text:
-            if "trial" in text or "controlled" in text:
-                return "experimental", "rct"
-
-        # Secondary
-        for sec in self.SECONDARY:
-            if sec in text:
-                return "secondary", sec.replace(" ", "_")
-
-        # Observational
-        for obs in self.OBSERVATIONAL:
-            if obs in text:
-                return "observational", obs
-
-        return None, None
+        """Detect study type from record. Returns: (category, specific_type)."""
+        design = classify_study_design(
+            record.publication_type, record.title, record.abstract, record.study_type
+        )
+        return (design.category, design.specific_type) if design else (None, None)
 
     def check_record(self, record: Record, pico: PICO) -> GateCheckResult:
         """Check study type compliance with PICO requirements."""
-        from cdr.core.enums import StudyType
 
         if not pico.study_types:
             return GateCheckResult(
@@ -1135,10 +1048,8 @@ class StudyTypeEnforcementGate:
                 metadata={"category": None, "specific_type": None},
             )
 
-        # Check if PICO requires RCT
-        pico_requires_rct = any(st in [StudyType.RCT] for st in pico.study_types)
-
-        if pico_requires_rct and category != "experimental":
+        # The record's design must be one the PICO allows
+        if not design_allowed(StudyDesign(category, specific_type or ""), pico.study_types):
             result = GateResult.FAIL if self.strict else GateResult.WARN
 
             violation = GateViolation(
@@ -1147,7 +1058,10 @@ class StudyTypeEnforcementGate:
                 result=result,
                 record_id=record.record_id,
                 pmid=record.pmid,
-                message=f"PICO requires RCT but record is {category}/{specific_type}",
+                message=(
+                    f"PICO requires {describe_study_types(pico.study_types)}"
+                    f" but record is {category}/{specific_type}"
+                ),
             )
 
             return GateCheckResult(
@@ -1484,16 +1398,13 @@ class AssertionCoverageGate:
         allowed by PICO. If PICO=RCT, no systematic_review/meta_analysis
         can be supporting evidence for causal claims.
         """
-        from cdr.core.enums import StudyType
 
         violations = []
         pico_gate = PICOMatchGate(strict=False)
         study_type_gate = StudyTypeEnforcementGate(strict=True)
 
         # P0-05: Check if PICO requires RCT only
-        pico_requires_rct = pico.study_types and any(
-            st in [StudyType.RCT] for st in pico.study_types
-        )
+        pico_requires_rct = requires_rct(pico.study_types)
 
         # Build record lookup for study type validation
         record_lookup: dict[str, Record] = {}
@@ -1515,11 +1426,7 @@ class AssertionCoverageGate:
                             has_full_match = True
 
                         # P0-05: Check study type of the record this snippet comes from
-                        if (
-                            pico_requires_rct
-                            and snippet.source_ref
-                            and snippet.source_ref.record_id
-                        ):
+                        if pico.study_types and snippet.source_ref and snippet.source_ref.record_id:
                             record = record_lookup.get(snippet.source_ref.record_id)
                             if record:
                                 type_result = study_type_gate.check_record(record, pico)
@@ -1537,9 +1444,10 @@ class AssertionCoverageGate:
                                             record_id=snippet.source_ref.record_id,
                                             pmid=snippet.source_ref.pmid,
                                             message=(
-                                                f"P0-05: PICO requires RCT but claim uses evidence from "
-                                                f"{category}/{specific}. Systematic reviews and meta-analyses "
-                                                f"cannot be primary supporting evidence for causal claims."
+                                                f"P0-05: PICO requires {describe_study_types(pico.study_types)}"
+                                                f" but claim uses evidence from {category}/{specific}."
+                                                " Systematic reviews and meta-analyses cannot be"
+                                                " primary supporting evidence for causal claims."
                                             ),
                                         )
                                     )
@@ -1679,7 +1587,6 @@ class EvidenceAnchoringGate:
         1. At least one supporting snippet comes from a direct RCT
         2. The claim is not solely based on secondary sources
         """
-        from cdr.core.enums import StudyType
 
         violations = []
 
@@ -1731,9 +1638,7 @@ class EvidenceAnchoringGate:
                 all_subanalysis = False
 
         # Check if PICO requires RCT
-        pico_requires_rct = pico.study_types and any(
-            st in [StudyType.RCT] for st in pico.study_types
-        )
+        pico_requires_rct = requires_rct(pico.study_types)
 
         # Generate violations
         if pico_requires_rct and not has_direct_rct:
