@@ -192,3 +192,64 @@ def classify_study_design(
     if observational := _first_match(_OBSERVATIONAL_TEXT, text):
         return StudyDesign(OBSERVATIONAL, observational)
     return None
+
+
+# Primary designs a PICO can ask for. Reviews, guidelines and letters are never the
+# primary evidence for a claim (see the P0-03 and P0-05 gates).
+PRIMARY_STUDY_TYPES = frozenset(
+    {
+        StudyType.RCT,
+        StudyType.COHORT,
+        StudyType.CASE_CONTROL,
+        StudyType.CROSS_SECTIONAL,
+        StudyType.CASE_SERIES,
+        StudyType.CASE_REPORT,
+    }
+)
+
+# StudyType values a detected design satisfies.
+_SATISFIES: dict[str, frozenset[StudyType]] = {
+    "rct": frozenset({StudyType.RCT}),
+    "non_randomized_trial": frozenset({StudyType.COHORT}),
+    "cohort": frozenset({StudyType.COHORT}),
+    "prospective": frozenset({StudyType.COHORT}),
+    "retrospective": frozenset({StudyType.COHORT, StudyType.CASE_CONTROL}),
+    "registry": frozenset({StudyType.COHORT}),
+    "real-world": frozenset({StudyType.COHORT}),
+    "observational": frozenset(
+        {StudyType.COHORT, StudyType.CASE_CONTROL, StudyType.CROSS_SECTIONAL}
+    ),
+    "case_control": frozenset({StudyType.CASE_CONTROL}),
+    "cross_sectional": frozenset({StudyType.CROSS_SECTIONAL}),
+    "case_report": frozenset({StudyType.CASE_REPORT}),
+    "case_series": frozenset({StudyType.CASE_SERIES}),
+    "case_study": frozenset({StudyType.CASE_REPORT}),
+    "meta_analysis": frozenset({StudyType.META_ANALYSIS, StudyType.SYSTEMATIC_REVIEW}),
+    "pooled_analysis": frozenset({StudyType.META_ANALYSIS}),
+    "systematic_review": frozenset({StudyType.SYSTEMATIC_REVIEW, StudyType.META_ANALYSIS}),
+    "scoping_review": frozenset({StudyType.NARRATIVE_REVIEW}),
+    "umbrella_review": frozenset({StudyType.SYSTEMATIC_REVIEW}),
+    "narrative_review": frozenset({StudyType.NARRATIVE_REVIEW}),
+    "review": frozenset({StudyType.NARRATIVE_REVIEW}),
+    "guideline": frozenset({StudyType.GUIDELINE}),
+    "letter": frozenset({StudyType.LETTER}),
+    "editorial": frozenset({StudyType.EDITORIAL}),
+}
+
+
+def design_allowed(design: StudyDesign, allowed: Iterable[StudyType | str]) -> bool:
+    """True when ``design`` is one of the ``allowed`` study types."""
+    allowed_types = {StudyType(t) for t in allowed}
+    return bool(_SATISFIES.get(design.specific_type, frozenset()) & allowed_types)
+
+
+def requires_rct(study_types: Iterable[StudyType | str]) -> bool:
+    """True when RCTs are the only primary design the PICO allows."""
+    primary = {StudyType(t) for t in study_types} & PRIMARY_STUDY_TYPES
+    return primary == {StudyType.RCT}
+
+
+def describe_study_types(study_types: Iterable[StudyType | str]) -> str:
+    """Human-readable list, e.g. "RCT, cohort or case_control"."""
+    names = ["RCT" if StudyType(t) is StudyType.RCT else StudyType(t).value for t in study_types]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} or {names[-1]}"

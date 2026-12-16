@@ -29,7 +29,13 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from cdr.core.study_design import classify_study_design
+from cdr.core.study_design import (
+    StudyDesign,
+    classify_study_design,
+    describe_study_types,
+    design_allowed,
+    requires_rct,
+)
 
 if TYPE_CHECKING:
     from cdr.core.schemas import PICO, EvidenceClaim, Record, Snippet
@@ -999,7 +1005,6 @@ class StudyTypeEnforcementGate:
 
     def check_record(self, record: Record, pico: PICO) -> GateCheckResult:
         """Check study type compliance with PICO requirements."""
-        from cdr.core.enums import StudyType
 
         if not pico.study_types:
             return GateCheckResult(
@@ -1043,10 +1048,8 @@ class StudyTypeEnforcementGate:
                 metadata={"category": None, "specific_type": None},
             )
 
-        # Check if PICO requires RCT
-        pico_requires_rct = any(st in [StudyType.RCT] for st in pico.study_types)
-
-        if pico_requires_rct and specific_type != "rct":
+        # The record's design must be one the PICO allows
+        if not design_allowed(StudyDesign(category, specific_type or ""), pico.study_types):
             result = GateResult.FAIL if self.strict else GateResult.WARN
 
             violation = GateViolation(
@@ -1055,7 +1058,10 @@ class StudyTypeEnforcementGate:
                 result=result,
                 record_id=record.record_id,
                 pmid=record.pmid,
-                message=f"PICO requires RCT but record is {category}/{specific_type}",
+                message=(
+                    f"PICO requires {describe_study_types(pico.study_types)}"
+                    f" but record is {category}/{specific_type}"
+                ),
             )
 
             return GateCheckResult(
@@ -1392,16 +1398,13 @@ class AssertionCoverageGate:
         allowed by PICO. If PICO=RCT, no systematic_review/meta_analysis
         can be supporting evidence for causal claims.
         """
-        from cdr.core.enums import StudyType
 
         violations = []
         pico_gate = PICOMatchGate(strict=False)
         study_type_gate = StudyTypeEnforcementGate(strict=True)
 
         # P0-05: Check if PICO requires RCT only
-        pico_requires_rct = pico.study_types and any(
-            st in [StudyType.RCT] for st in pico.study_types
-        )
+        pico_requires_rct = requires_rct(pico.study_types)
 
         # Build record lookup for study type validation
         record_lookup: dict[str, Record] = {}
@@ -1423,11 +1426,7 @@ class AssertionCoverageGate:
                             has_full_match = True
 
                         # P0-05: Check study type of the record this snippet comes from
-                        if (
-                            pico_requires_rct
-                            and snippet.source_ref
-                            and snippet.source_ref.record_id
-                        ):
+                        if pico.study_types and snippet.source_ref and snippet.source_ref.record_id:
                             record = record_lookup.get(snippet.source_ref.record_id)
                             if record:
                                 type_result = study_type_gate.check_record(record, pico)
@@ -1445,9 +1444,10 @@ class AssertionCoverageGate:
                                             record_id=snippet.source_ref.record_id,
                                             pmid=snippet.source_ref.pmid,
                                             message=(
-                                                f"P0-05: PICO requires RCT but claim uses evidence from "
-                                                f"{category}/{specific}. Systematic reviews and meta-analyses "
-                                                f"cannot be primary supporting evidence for causal claims."
+                                                f"P0-05: PICO requires {describe_study_types(pico.study_types)}"
+                                                f" but claim uses evidence from {category}/{specific}."
+                                                " Systematic reviews and meta-analyses cannot be"
+                                                " primary supporting evidence for causal claims."
                                             ),
                                         )
                                     )
@@ -1587,7 +1587,6 @@ class EvidenceAnchoringGate:
         1. At least one supporting snippet comes from a direct RCT
         2. The claim is not solely based on secondary sources
         """
-        from cdr.core.enums import StudyType
 
         violations = []
 
@@ -1639,9 +1638,7 @@ class EvidenceAnchoringGate:
                 all_subanalysis = False
 
         # Check if PICO requires RCT
-        pico_requires_rct = pico.study_types and any(
-            st in [StudyType.RCT] for st in pico.study_types
-        )
+        pico_requires_rct = requires_rct(pico.study_types)
 
         # Generate violations
         if pico_requires_rct and not has_direct_rct:

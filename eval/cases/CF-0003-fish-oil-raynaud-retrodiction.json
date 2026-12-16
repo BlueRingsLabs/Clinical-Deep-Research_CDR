@@ -7,6 +7,7 @@
   "intervention": "Dietary interventions (open-ended)",
   "comparator": null,
   "outcome": "Frequency and severity of vasospastic attacks",
+  "question_type": "exploratory",
   "expected_evidence_level": "very_low",
   "expected_min_studies": 2,
   "expected_claim_patterns": ["blood viscosity", "platelet aggregation", "fish oil", "omega-3"],
