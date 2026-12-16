@@ -2,7 +2,7 @@
   "name": "CDR",
   "image": "mcr.microsoft.com/devcontainers/python:3.12",
   "features": {
-    "ghcr.io/devcontainers/features/node:1": { "version": "20" }
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" }
   },
   "postCreateCommand": "pip install --user uv && make setup",
   "forwardPorts": [8000, 5173],
