@@ -29,6 +29,8 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING
 
+from cdr.core.study_design import classify_study_design
+
 if TYPE_CHECKING:
     from cdr.core.schemas import PICO, EvidenceClaim, Record, Snippet
 
@@ -979,43 +981,6 @@ class StudyTypeEnforcementGate:
 
     NAME = "study_type_enforcement"
 
-    # Study type detection patterns
-    EXPERIMENTAL = ["rct", "randomized", "controlled trial", "clinical trial", "randomised"]
-    OBSERVATIONAL = [
-        "cohort",
-        "case-control",
-        "cross-sectional",
-        "observational",
-        "registry",
-        "prospective",
-        "retrospective",
-        "real-world",
-    ]
-    SECONDARY = [
-        "systematic review",
-        "meta-analysis",
-        "review",
-        "umbrella",
-        "narrative review",
-        "scoping review",
-        "pooled analysis",
-    ]
-    CASE_LEVEL = ["case report", "case series", "case study"]
-    LETTERS_EDITORIALS = ["letter", "editorial", "comment", "correspondence"]
-
-    # Map detected types to StudyType enum values
-    TYPE_MAPPING = {
-        "rct": "rct",
-        "randomized controlled trial": "rct",
-        "cohort": "cohort",
-        "case-control": "case_control",
-        "cross-sectional": "cross_sectional",
-        "systematic review": "systematic_review",
-        "meta-analysis": "meta_analysis",
-        "case report": "case_report",
-        "case series": "case_series",
-    }
-
     def __init__(self, strict: bool = True, allow_stratification: bool = True):
         """
         Args:
@@ -1026,68 +991,11 @@ class StudyTypeEnforcementGate:
         self.allow_stratification = allow_stratification
 
     def _detect_study_type(self, record: Record) -> tuple[str | None, str | None]:
-        """
-        Detect study type from record.
-
-        Returns: (category, specific_type)
-        """
-        # Check publication types first (most reliable)
-        for pt in record.publication_type:
-            pt_lower = pt.lower()
-
-            # Letters/editorials - always exclude
-            if any(t in pt_lower for t in self.LETTERS_EDITORIALS):
-                return "letter_editorial", pt_lower
-
-            # Case level - very low quality
-            for case_t in self.CASE_LEVEL:
-                if case_t in pt_lower:
-                    return "case_level", case_t.replace(" ", "_")
-
-            # Experimental
-            if any(exp in pt_lower for exp in self.EXPERIMENTAL):
-                return "experimental", "rct"
-
-            # Secondary
-            if any(sec in pt_lower for sec in self.SECONDARY):
-                specific = next((sec for sec in self.SECONDARY if sec in pt_lower), "secondary")
-                return "secondary", specific.replace(" ", "_")
-
-            # Observational
-            if any(obs in pt_lower for obs in self.OBSERVATIONAL):
-                specific = next(
-                    (obs for obs in self.OBSERVATIONAL if obs in pt_lower), "observational"
-                )
-                return "observational", specific
-
-        # Check title + abstract
-        text = f"{record.title} {record.abstract or ''}".lower()
-
-        # Letters/editorials
-        if any(t in text for t in self.LETTERS_EDITORIALS):
-            return "letter_editorial", "letter"
-
-        # Case level
-        for case_t in self.CASE_LEVEL:
-            if case_t in text:
-                return "case_level", case_t.replace(" ", "_")
-
-        # RCT detection (look for randomization language)
-        if "randomized" in text or "randomised" in text:
-            if "trial" in text or "controlled" in text:
-                return "experimental", "rct"
-
-        # Secondary
-        for sec in self.SECONDARY:
-            if sec in text:
-                return "secondary", sec.replace(" ", "_")
-
-        # Observational
-        for obs in self.OBSERVATIONAL:
-            if obs in text:
-                return "observational", obs
-
-        return None, None
+        """Detect study type from record. Returns: (category, specific_type)."""
+        design = classify_study_design(
+            record.publication_type, record.title, record.abstract, record.study_type
+        )
+        return (design.category, design.specific_type) if design else (None, None)
 
     def check_record(self, record: Record, pico: PICO) -> GateCheckResult:
         """Check study type compliance with PICO requirements."""
@@ -1138,7 +1046,7 @@ class StudyTypeEnforcementGate:
         # Check if PICO requires RCT
         pico_requires_rct = any(st in [StudyType.RCT] for st in pico.study_types)
 
-        if pico_requires_rct and category != "experimental":
+        if pico_requires_rct and specific_type != "rct":
             result = GateResult.FAIL if self.strict else GateResult.WARN
 
             violation = GateViolation(
