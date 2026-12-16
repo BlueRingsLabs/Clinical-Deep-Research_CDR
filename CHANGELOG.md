@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **PubMed search order.** CDR sent no `sort` to PubMed, which then returns the newest records first, so a run read the latest papers that matched the query, not the most relevant ones. Normal runs now ask for Best Match (`sort=relevance`). Literature-cutoff runs don't use Best Match, because it ranks with usage signals from after the cutoff; they fetch the pre-cutoff pool newest first (up to `PUBMED_CUTOFF_POOL_MAX`, default 2,000) and rank it locally by BM25 on title and abstract against the PICO. The executed-search notes record the order used, the pool size and any cap.
 - **Docker**: the API container crashed on start (`router` served as a factory) and compose waited forever on a healthcheck at the wrong path. The UI image couldn't reach the API. All three fixed; UI now served by nginx with an `/api` proxy.
 - **`make setup`** installed neither pytest nor ruff (`.[dev]` is a dependency group, not an extra). Setup now uses `uv sync`.
 - **Lint was never enforced**: `make lint` reported 657 ruff errors and ESLint had no config. Both now pass and CI enforces them.

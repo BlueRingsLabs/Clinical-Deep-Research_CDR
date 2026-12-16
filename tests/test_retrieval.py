@@ -175,6 +175,38 @@ class TestPubMedClient:
         assert params["maxdate"] == "1985/12/31"
         assert params["datetype"] == "pdat"
 
+    @staticmethod
+    def _stub_esearch(client):
+        import httpx
+
+        client._rate_limit = MagicMock()
+        client._client.get = MagicMock(
+            return_value=httpx.Response(
+                200,
+                text="<eSearchResult><Count>0</Count><IdList /></eSearchResult>",
+                request=httpx.Request("GET", "https://eutils.ncbi.nlm.nih.gov/"),
+            )
+        )
+
+    def test_search_sorts_by_relevance_by_default(self, client):
+        """Without a sort parameter ESearch returns the newest records first."""
+        self._stub_esearch(client)
+
+        client.search("continuous glucose monitoring AND basal insulin")
+
+        params = client._client.get.call_args.kwargs["params"]
+        assert params["sort"] == "relevance"
+
+    def test_search_pub_date_sort_clamps_retmax_to_esearch_limit(self, client):
+        """ESearch returns at most 10,000 PMIDs, so larger requests are clamped."""
+        self._stub_esearch(client)
+
+        client.search("magnesium AND migraine", max_results=50_000, sort="pub_date")
+
+        params = client._client.get.call_args.kwargs["params"]
+        assert params["sort"] == "pub_date"
+        assert params["retmax"] == "10000"
+
     def test_search_filters_to_filter_string(self):
         """Test PubMedSearchFilters.to_filter_string()."""
         from cdr.retrieval.pubmed_client import PubMedSearchFilters

@@ -7,14 +7,54 @@ Extracted from graph.py monolith.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC
+from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
+from cdr.config import get_settings
 from cdr.core.enums import RecordSource
-from cdr.core.schemas import CDRState, PRISMACounts
+from cdr.core.schemas import CDRState, PRISMACounts, Record
 from cdr.observability.metrics import metrics
 from cdr.observability.tracer import tracer
+
+_PUBMED_FIELD_TAG = re.compile(r"\[[^\]]*\]")
+_PUBMED_OPERATOR = re.compile(r"\b(?:AND|OR|NOT)\b")
+
+
+def text_ranking_query(state: CDRState) -> str:
+    """Return the free-text query used to rank records on title and abstract.
+
+    The PICO when there is one, otherwise the PubMed query without field tags
+    and Boolean operators.
+    """
+    pico = state.pico or (state.search_plan.pico if state.search_plan else None)
+    if pico:
+        parts = [pico.population, pico.intervention, pico.comparator or "", pico.outcome or ""]
+        return " ".join(part for part in parts if part)
+    if state.search_plan and state.search_plan.pubmed_query:
+        query = _PUBMED_FIELD_TAG.sub(" ", state.search_plan.pubmed_query)
+        return " ".join(_PUBMED_OPERATOR.sub(" ", query).split())
+    return ""
+
+
+def rank_records_by_text(records: list[Record], query: str, keep: int) -> list[Record]:
+    """Keep the ``keep`` records whose title and abstract best match ``query`` (BM25).
+
+    Records without a matching term follow the matching ones in their original order.
+    """
+    from cdr.retrieval.bm25 import BM25Retriever
+
+    if not records or not query.strip():
+        return records[:keep]
+    bm25 = BM25Retriever()
+    bm25.index_documents(
+        [r.record_id for r in records], [f"{r.title or ''} {r.abstract or ''}" for r in records]
+    )
+    scores = dict(bm25.search(query, top_k=len(records)))
+    order = sorted(range(len(records)), key=lambda i: -scores.get(records[i].record_id, 0.0))
+    return [records[i] for i in order[:keep]]
 
 
 async def parse_question_node(state: CDRState, config: RunnableConfig) -> dict:
@@ -115,7 +155,9 @@ async def retrieve_node(state: CDRState, config: RunnableConfig) -> dict:
         print(f"[Retrieve] PubMed query: {state.search_plan.pubmed_query}")
         pubmed_total_count = 0
         pubmed_fetched_count = 0
+        pubmed_kept_count = 0
         pubmed_error_note = None
+        cutoff_pool_max = max(max_results, get_settings().retrieval.pubmed_cutoff_pool_max)
         pubmed_date_from = None
         pubmed_date_to = None
         if state.search_plan.date_range:
@@ -130,11 +172,17 @@ async def retrieve_node(state: CDRState, config: RunnableConfig) -> dict:
         if state.search_plan.pubmed_query:
             try:
                 # PubMedClient.search is synchronous, returns PubMedSearchResult
-                search_kwargs = {"max_results": max_results}
+                search_kwargs: dict[str, Any] = {"max_results": max_results}
                 if pubmed_date_from or pubmed_date_to:
                     search_kwargs.update({"date_from": pubmed_date_from, "date_to": pubmed_date_to})
                 if cutoff_year is not None:
+                    # Best Match ranks with usage signals from after the cutoff, so take
+                    # the pre-cutoff pool newest first and rank it locally on its text.
                     search_kwargs["literature_cutoff_year"] = cutoff_year
+                    search_kwargs["max_results"] = cutoff_pool_max
+                    search_kwargs["sort"] = "pub_date"
+                else:
+                    search_kwargs["sort"] = "relevance"
                 search_result = pubmed.search(state.search_plan.pubmed_query, **search_kwargs)
                 pubmed_total_count = search_result.total_count
                 print(
@@ -145,9 +193,14 @@ async def retrieve_node(state: CDRState, config: RunnableConfig) -> dict:
                 if search_result.pmids:
                     try:
                         pubmed_records = pubmed.fetch_records(search_result.pmids)
-                        records.extend(pubmed_records)
                         pubmed_fetched_count = len(pubmed_records)
                         print(f"[Retrieve] Fetched {len(pubmed_records)} PubMed records")
+                        if cutoff_year is not None:
+                            pubmed_records = rank_records_by_text(
+                                pubmed_records, text_ranking_query(state), max_results
+                            )
+                            pubmed_kept_count = len(pubmed_records)
+                        records.extend(pubmed_records)
                     except Exception as fetch_error:
                         print(f"[Retrieve] PubMed fetch error: {fetch_error}")
                         errors.append(f"PubMed fetch failed: {fetch_error}")
@@ -163,10 +216,30 @@ async def retrieve_node(state: CDRState, config: RunnableConfig) -> dict:
         # Track executed PubMed search for PRISMA-S
         if state.search_plan.pubmed_query:
             pubmed_notes = []
-            if cutoff_year is not None:
+            if cutoff_year is None:
+                pubmed_notes.append("Sorted by PubMed Best Match (sort=relevance).")
+            else:
+                pool_note = (
+                    f"Fetched {pubmed_fetched_count} of {pubmed_total_count} pre-cutoff records,"
+                    " newest first by publication date (sort=pub_date)"
+                )
+                if pubmed_total_count > cutoff_pool_max:
+                    pool_note += f", capped at {cutoff_pool_max}"
                 pubmed_notes.extend(
                     [
                         f"Publication dates limited to {pubmed_date_from} through {pubmed_date_to} (pdat).",
+                        pool_note + ".",
+                    ]
+                )
+                if pubmed_fetched_count:
+                    pubmed_notes.append(
+                        "PubMed Best Match was not used because it ranks with usage signals"
+                        " from after the cutoff. The fetched records were ranked locally by"
+                        " BM25 on title and abstract against the PICO, and the top"
+                        f" {pubmed_kept_count} were kept."
+                    )
+                pubmed_notes.extend(
+                    [
                         "ClinicalTrials.gov was skipped because the registry search is not constrained by this publication-date cutoff.",
                         "The cutoff does not constrain full-text sources or the provider model's training data; later information may still leak into generated results.",
                     ]
@@ -279,15 +352,7 @@ async def retrieve_node(state: CDRState, config: RunnableConfig) -> dict:
                 bm25.index_documents(doc_ids, texts)
 
                 # Score using PICO-based query
-                pico_query = ""
-                if state.pico:
-                    pico_query = f"{state.pico.population} {state.pico.intervention}"
-                    if state.pico.comparator:
-                        pico_query += f" {state.pico.comparator}"
-                    if state.pico.outcome:
-                        pico_query += f" {state.pico.outcome}"
-                elif state.search_plan:
-                    pico_query = state.search_plan.pubmed_query or ""
+                pico_query = text_ranking_query(state)
 
                 if pico_query:
                     bm25_results = bm25.search(pico_query, top_k=len(records))

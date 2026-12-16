@@ -81,6 +81,9 @@ class RetrievalSettings(BaseSettings):
     ncbi_api_key: str | None = Field(default=None, alias="NCBI_API_KEY")
     ncbi_email: str = Field(default="cdr@example.com", alias="NCBI_EMAIL")
     pubmed_max_results: int = Field(default=100, ge=1, le=1000)
+    # Literature-cutoff runs fetch up to this many pre-cutoff records, newest first,
+    # and rank them locally on title and abstract (ESearch caps a query at 10,000).
+    pubmed_cutoff_pool_max: int = Field(default=2000, ge=1, le=10_000)
 
     # ClinicalTrials.gov
     clinical_trials_max_results: int = Field(default=50, ge=1, le=500)
