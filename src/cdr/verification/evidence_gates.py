@@ -25,6 +25,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 from cdr.core.enums import StudyType
+from cdr.core.study_design import classify_study_design
 
 if TYPE_CHECKING:
     from cdr.core.schemas import PICO, EvidenceClaim, Record, Snippet
@@ -510,37 +511,6 @@ class StudyTypeConsistencyGate:
 
     NAME = "study_type_consistency"
 
-    # Study type hierarchies
-    EXPERIMENTAL = ["rct", "randomized", "controlled trial", "clinical trial", "randomised"]
-    OBSERVATIONAL = [
-        "cohort",
-        "case-control",
-        "cross-sectional",
-        "observational",
-        "registry",
-        "prospective",
-        "retrospective",
-    ]
-    SECONDARY = [
-        "systematic review",
-        "meta-analysis",
-        "review",
-        "umbrella",
-        "narrative review",
-        "scoping review",
-    ]
-    CASE_LEVEL = ["case report", "case series", "case study"]  # Very low quality
-
-    # Types that should be BLOCKED when RCT required (hard exclusion)
-    BLOCK_WHEN_RCT = [
-        "case_report",
-        "case_series",
-        "narrative_review",
-        "letter",
-        "editorial",
-        "comment",
-    ]
-
     def __init__(self, strict: bool = False, study_type_strict: bool = True):
         """
         Args:
@@ -551,73 +521,11 @@ class StudyTypeConsistencyGate:
         self.study_type_strict = study_type_strict
 
     def _detect_study_type(self, record: Record) -> tuple[str | None, str | None]:
-        """
-        Detect study type from record metadata.
-        Returns: (category, specific_type) e.g. ('observational', 'cohort')
-        """
-        specific_type = None
-
-        # Check publication types first (most reliable)
-        for pt in record.publication_type:
-            pt_lower = pt.lower()
-
-            # Check for very low quality types first (block these)
-            for case_t in self.CASE_LEVEL:
-                if case_t in pt_lower:
-                    return "case_level", pt_lower.replace(" ", "_")
-
-            if any(exp in pt_lower for exp in self.EXPERIMENTAL):
-                return "experimental", "rct"
-            if any(obs in pt_lower for obs in self.OBSERVATIONAL):
-                specific_type = next(
-                    (obs for obs in self.OBSERVATIONAL if obs in pt_lower), "observational"
-                )
-                return "observational", specific_type
-            if any(sec in pt_lower for sec in self.SECONDARY):
-                specific_type = next(
-                    (sec for sec in self.SECONDARY if sec in pt_lower), "secondary"
-                )
-                return "secondary", specific_type.replace(" ", "_")
-
-        # Use the normalized source classification before falling back to prose.
-        normalized_types = {
-            StudyType.RCT: ("experimental", "rct"),
-            StudyType.COHORT: ("observational", "cohort"),
-            StudyType.CASE_CONTROL: ("observational", "case_control"),
-            StudyType.CROSS_SECTIONAL: ("observational", "cross_sectional"),
-            StudyType.CASE_SERIES: ("case_level", "case_series"),
-            StudyType.CASE_REPORT: ("case_level", "case_report"),
-            StudyType.SYSTEMATIC_REVIEW: ("secondary", "systematic_review"),
-            StudyType.META_ANALYSIS: ("secondary", "meta_analysis"),
-            StudyType.NARRATIVE_REVIEW: ("secondary", "narrative_review"),
-            StudyType.GUIDELINE: ("secondary", "guideline"),
-            StudyType.EDITORIAL: ("secondary", "editorial"),
-            StudyType.LETTER: ("secondary", "letter"),
-        }
-        if record.study_type in normalized_types:
-            return normalized_types[record.study_type]
-
-        # Check abstract for clues
-        abstract = (record.abstract or "").lower()
-        title = record.title.lower()
-        text = abstract + " " + title
-
-        # Case level (block these)
-        for case_t in self.CASE_LEVEL:
-            if case_t in text:
-                return "case_level", case_t.replace(" ", "_")
-
-        if "randomized" in text or "randomised" in text or "rct" in text:
-            if "trial" in text:
-                return "experimental", "rct"
-        if any(sec in text for sec in self.SECONDARY):
-            specific = next((sec for sec in self.SECONDARY if sec in text), "secondary")
-            return "secondary", specific.replace(" ", "_")
-        if any(obs in text for obs in self.OBSERVATIONAL):
-            specific = next((obs for obs in self.OBSERVATIONAL if obs in text), "observational")
-            return "observational", specific
-
-        return None, None
+        """Detect study type from record. Returns: (category, specific_type)."""
+        design = classify_study_design(
+            record.publication_type, record.title, record.abstract, record.study_type
+        )
+        return (design.category, design.specific_type) if design else (None, None)
 
     def check_record(self, record: Record, pico: PICO) -> GateCheckResult:
         """Check if record study type matches PICO requirements."""
@@ -671,7 +579,7 @@ class StudyTypeConsistencyGate:
         )
 
         # RCT required but not experimental
-        if pico_requires_experimental and category != "experimental":
+        if pico_requires_experimental and specific_type != "rct":
             # Use study_type_strict (default True) for type enforcement
             result = GateResult.FAIL if self.study_type_strict else GateResult.WARN
 

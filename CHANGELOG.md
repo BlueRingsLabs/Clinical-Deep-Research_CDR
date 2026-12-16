@@ -32,6 +32,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Study design detection in the evidence gates.** The two study-type gates (`StudyTypeConsistencyGate`, `StudyTypeEnforcementGate`) each had a copy of a substring matcher that made "non-randomized" and "quasi-randomized" trials count as RCTs, read "inf**arct**ion" as "RCT", turned any abstract containing "comment" or "letter" into a letter, treated PubMed's generic "Clinical Trial" tag as an RCT, and classified a systematic review of RCTs as an RCT. Both now use one classifier (`cdr.core.study_design`) that matches on word boundaries, ignores negated randomization, needs the record to describe its own random allocation (not just cite other trials), and checks the title for systematic reviews and meta-analyses first. When the PICO requires RCTs, a non-randomized trial now fails the gate.
 - **Docker**: the API container crashed on start (`router` served as a factory) and compose waited forever on a healthcheck at the wrong path. The UI image couldn't reach the API. All three fixed; UI now served by nginx with an `/api` proxy.
 - **`make setup`** installed neither pytest nor ruff (`.[dev]` is a dependency group, not an extra). Setup now uses `uv sync`.
 - **Lint was never enforced**: `make lint` reported 657 ruff errors and ESLint had no config. Both now pass and CI enforces them.
