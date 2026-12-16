@@ -18,7 +18,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from cdr.core.schemas import PICO, CDRState, ExecutedSearch, SearchPlan
+from cdr.config import get_settings
+from cdr.core.enums import RecordSource
+from cdr.core.schemas import PICO, CDRState, ExecutedSearch, Record, SearchPlan
 
 
 class TestExecutedSearchSchema:
@@ -276,10 +278,11 @@ class TestRetrieveNodePRISMAS:
 
         mock_pubmed.search.assert_called_once_with(
             plan.pubmed_query,
-            max_results=50,
+            max_results=max(50, get_settings().retrieval.pubmed_cutoff_pool_max),
             date_from="1800/01/01",
             date_to="1985/12/31",
             literature_cutoff_year=1985,
+            sort="pub_date",
         )
         mock_ct.search.assert_not_called()
         assert [search.database for search in result["executed_searches"]] == ["PubMed"]
@@ -287,6 +290,116 @@ class TestRetrieveNodePRISMAS:
         assert search.literature_cutoff_year == 1985
         assert "training data" in search.notes
         assert "ClinicalTrials.gov was skipped" in search.notes
+
+    @staticmethod
+    def _record(pmid: str, title: str, abstract: str):
+        import hashlib
+
+        return Record(
+            record_id=f"pubmed_{pmid}",
+            pmid=pmid,
+            title=title,
+            abstract=abstract,
+            source=RecordSource.PUBMED,
+            content_hash=hashlib.sha256(f"{title}{abstract}".encode()).hexdigest(),
+        )
+
+    def _run_retrieve(self, state, config, total_count, pool):
+        from cdr.orchestration.graph import retrieve_node
+
+        with (
+            patch("cdr.retrieval.pubmed_client.PubMedClient") as mock_pubmed_cls,
+            patch("cdr.retrieval.ct_client.ClinicalTrialsClient") as mock_ct_cls,
+        ):
+            mock_pubmed = MagicMock()
+            mock_pubmed.search.return_value = MagicMock(
+                total_count=total_count, pmids=[r.pmid for r in pool]
+            )
+            mock_pubmed.fetch_records.return_value = pool
+            mock_pubmed_cls.return_value = mock_pubmed
+            mock_ct = MagicMock()
+            mock_ct.search.return_value = MagicMock(trials=[], total_count=0, records=[])
+            mock_ct_cls.return_value = mock_ct
+
+            result = asyncio.run(retrieve_node(state, config))
+        return mock_pubmed, result
+
+    def test_retrieve_node_sorts_by_best_match_without_cutoff(self, mock_state):
+        """Without a cutoff PubMed ranks the results (sort=relevance), not newest first."""
+        mock_pubmed, result = self._run_retrieve(
+            mock_state, {"configurable": {"max_results": 50}}, total_count=0, pool=[]
+        )
+
+        assert mock_pubmed.search.call_args.kwargs["sort"] == "relevance"
+        assert mock_pubmed.search.call_args.kwargs["max_results"] == 50
+        search = next(s for s in result["executed_searches"] if s.database == "PubMed")
+        assert "Best Match (sort=relevance)" in search.notes
+
+    def test_cutoff_run_ranks_pre_cutoff_pool_on_text(self, mock_state):
+        """Cutoff runs keep the records whose text matches the PICO, not the newest ones."""
+        plan = mock_state.search_plan.model_copy(update={"literature_cutoff_year": 1985})
+        state = mock_state.model_copy(update={"search_plan": plan})
+        pool = [  # newest first, as ESearch returns them with sort=pub_date
+            self._record("4", "Hip fracture surgery outcomes", "Orthopedic case series."),
+            self._record(
+                "3",
+                "Metformin in diabetes",
+                "Metformin versus placebo improved glycemic control in patients with diabetes.",
+            ),
+            self._record("2", "Asthma inhaler adherence", "Survey of inhaler use."),
+            self._record("1", "Metformin pharmacokinetics", "Metformin levels in diabetes."),
+        ]
+
+        _, result = self._run_retrieve(
+            state, {"configurable": {"max_results": 2}}, total_count=4, pool=pool
+        )
+
+        assert [r.pmid for r in result["retrieved_records"]] == ["3", "1"]
+        search = result["executed_searches"][0]
+        assert search.results_count == 4
+        assert search.results_fetched == 4
+        assert "Fetched 4 of 4 pre-cutoff records" in search.notes
+        assert "sort=pub_date" in search.notes
+        assert "capped" not in search.notes
+        assert "top 2 were kept" in search.notes
+
+    def test_cutoff_run_reports_capped_pool(self, mock_state, monkeypatch):
+        """A pre-cutoff pool larger than the cap is reported as truncated."""
+        plan = mock_state.search_plan.model_copy(update={"literature_cutoff_year": 1985})
+        state = mock_state.model_copy(update={"search_plan": plan})
+        monkeypatch.setattr(get_settings().retrieval, "pubmed_cutoff_pool_max", 3)
+        pool = [self._record(str(i), f"Metformin study {i}", "Diabetes.") for i in range(3)]
+
+        mock_pubmed, result = self._run_retrieve(
+            state, {"configurable": {"max_results": 2}}, total_count=5000, pool=pool
+        )
+
+        assert mock_pubmed.search.call_args.kwargs["max_results"] == 3
+        assert len(result["retrieved_records"]) == 2
+        assert "Fetched 3 of 5000 pre-cutoff records" in result["executed_searches"][0].notes
+        assert "capped at 3" in result["executed_searches"][0].notes
+
+
+class TestTextRanking:
+    def test_ranking_query_strips_pubmed_syntax_without_pico(self):
+        """Without a PICO the PubMed query is used without field tags and operators."""
+        from cdr.orchestration.nodes.retrieval_nodes import text_ranking_query
+
+        plan = MagicMock(pico=None, pubmed_query='"fish oil"[tiab] AND (Raynaud[mh] OR NOT x)')
+        state = MagicMock(pico=None, search_plan=plan)
+
+        assert text_ranking_query(state) == '"fish oil" (Raynaud x)'
+
+    def test_rank_records_keeps_unmatched_records_in_pool_order(self):
+        """Records with no matching term follow the matches, in their original order."""
+        from cdr.orchestration.nodes.retrieval_nodes import rank_records_by_text
+
+        make = TestRetrieveNodePRISMAS._record
+        pool = [make("1", "Alpha", "None."), make("2", "Beta", "None."), make("3", "Gamma", "x")]
+
+        ranked = rank_records_by_text(pool, "gamma", keep=3)
+
+        assert [r.pmid for r in ranked] == ["3", "1", "2"]
 
 
 class TestSearchPlanCutoff:
