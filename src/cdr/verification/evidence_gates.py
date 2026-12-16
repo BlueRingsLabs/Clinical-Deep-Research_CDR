@@ -24,8 +24,12 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
 
-from cdr.core.enums import StudyType
-from cdr.core.study_design import classify_study_design
+from cdr.core.study_design import (
+    StudyDesign,
+    classify_study_design,
+    describe_study_types,
+    design_allowed,
+)
 
 if TYPE_CHECKING:
     from cdr.core.schemas import PICO, EvidenceClaim, Record, Snippet
@@ -572,14 +576,8 @@ class StudyTypeConsistencyGate:
                 metadata={"category": None, "specific_type": None},
             )
 
-        # Check if detected type matches any required type
-        pico_requires_experimental = any(st in [StudyType.RCT] for st in pico.study_types)
-        pico_allows_observational = any(  # noqa: F841 — loose end: computed but never enforced
-            st in [StudyType.COHORT, StudyType.CASE_CONTROL] for st in pico.study_types
-        )
-
-        # RCT required but not experimental
-        if pico_requires_experimental and specific_type != "rct":
+        # The record's design must be one the PICO allows
+        if not design_allowed(StudyDesign(category, specific_type or ""), pico.study_types):
             # Use study_type_strict (default True) for type enforcement
             result = GateResult.FAIL if self.study_type_strict else GateResult.WARN
 
@@ -589,13 +587,17 @@ class StudyTypeConsistencyGate:
                 result=result,
                 record_id=record.record_id,
                 pmid=record.pmid,
-                message=f"PICO requires RCT but record is {category}/{specific_type}",
+                message=(
+                    f"PICO requires {describe_study_types(pico.study_types)}"
+                    f" but record is {category}/{specific_type}"
+                ),
             )
 
             log_fn = logger.warning if result == GateResult.FAIL else logger.info
             log_fn(
                 f"StudyTypeGate: {result.value} - {record.pmid or record.record_id} "
-                f"is {category}/{specific_type} (PICO requires RCT)"
+                f"is {category}/{specific_type}"
+                f" (PICO requires {describe_study_types(pico.study_types)})"
             )
 
             return GateCheckResult(

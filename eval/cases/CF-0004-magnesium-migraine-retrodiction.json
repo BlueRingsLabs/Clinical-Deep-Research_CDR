@@ -7,6 +7,7 @@
   "intervention": "Nutritional factors (open-ended)",
   "comparator": null,
   "outcome": "Migraine frequency",
+  "question_type": "exploratory",
   "expected_evidence_level": "very_low",
   "expected_min_studies": 2,
   "expected_claim_patterns": ["magnesium", "vasospasm", "spreading depression", "calcium channel"],

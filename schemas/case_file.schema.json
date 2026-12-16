@@ -19,6 +19,10 @@
     "intervention": { "type": "string", "minLength": 3 },
     "comparator": { "type": ["string", "null"] },
     "outcome": { "type": "string", "minLength": 3 },
+    "question_type": {
+      "enum": ["therapy", "harm", "prognosis", "diagnosis", "prevalence", "exploratory"],
+      "description": "How CDR's question parser classifies the question. It sets the designs the evidence gates accept: therapy, RCTs; harm, RCTs plus cohort and case-control studies; prognosis, cohorts; diagnosis and prevalence, cross-sectional and cohort studies; exploratory, any design."
+    },
     "expected_evidence_level": { "enum": ["high", "moderate", "low", "very_low"] },
     "expected_min_studies": { "type": "integer", "minimum": 0 },
     "expected_claim_patterns": { "type": "array", "items": { "type": "string" } },

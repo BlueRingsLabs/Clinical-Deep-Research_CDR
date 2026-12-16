@@ -7,6 +7,7 @@
   "intervention": "Low-dose aspirin",
   "comparator": "Placebo or no aspirin",
   "outcome": "Serious vascular events (MI, stroke, vascular death) and major bleeding",
+  "question_type": "therapy",
   "expected_evidence_level": "high",
   "expected_min_studies": 10,
   "expected_claim_patterns": ["aspirin", "secondary prevention", "vascular events", "bleeding"],

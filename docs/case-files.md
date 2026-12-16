@@ -47,6 +47,11 @@ a Case File turns "the output feels off" into a specific, fixable failure.
    - `known_answer`: plain language, with caveats
    - `references`: full citations. Add PMID/DOI only if you've checked it.
    - Retrodiction also needs `expected_hypothesis` and `literature_cutoff_year`.
+   - Recommended: `question_type`, how CDR should classify the question. It decides which study
+     designs the evidence gates accept: `therapy` (RCTs), `harm` (RCTs, cohort and case-control
+     studies), `prognosis` (cohorts), `diagnosis` and `prevalence` (cross-sectional and cohort
+     studies), `exploratory` (any design). Cases that need an A + B ⇒ C composition are
+     `exploratory`: the connections come from mechanistic, animal and observational work.
 3. Run `make test ARGS="tests/test_case_files.py"`. It validates every case.
 4. Open a PR. A reviewer with clinical background checks the known answer and the sources.
 
