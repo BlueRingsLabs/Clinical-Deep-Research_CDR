@@ -6,6 +6,7 @@ LLM provider implementation for Anthropic Claude API.
 
 import logging
 import re
+import threading
 from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
@@ -23,17 +24,67 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 _MODEL_VERSION = re.compile(r"^claude-(?:[a-z]+-)?(?P<major>\d+)(?:-(?P<minor>\d{1,2}))?(?:-|$)")
-_SAMPLING_PARAMETERS = ("temperature", "top_p", "top_k")
 _MIN_THINKING_OUTPUT_TOKENS = 4096
+
+# API version 2026-10-21 (sent by anthropic>=2.0) rejects temperature, top_p and
+# top_k on every model, even at their default values, so none of them is ever sent.
+_SAMPLING_PARAMETERS = ("temperature", "top_p", "top_k")
+_warned_sampling_parameters: set[str] = set()
+_warned_sampling_parameters_lock = threading.Lock()
 
 
 def _is_default_sampling_value(parameter: str, value: Any) -> bool:
-    """Return whether a sampling value is accepted as default by current Claude models."""
-    if parameter == "temperature":
-        return bool(value == 1.0)
-    if parameter == "top_p":
+    """Return whether a sampling value matches what the API uses when it is left out."""
+    if parameter in ("temperature", "top_p"):
         return bool(value == 1.0)
     return False
+
+
+def _drop_sampling_parameters(
+    model: str, temperature: float | None, kwargs: dict[str, Any]
+) -> dict[str, Any]:
+    """Remove sampling parameters from the request options, warning once per parameter.
+
+    Callers may still pass ``temperature``, ``top_p`` or ``top_k`` (directly or in
+    ``extra_body``). They are dropped; a non-default value is logged once per
+    process, since the request now samples with the API's defaults instead.
+    """
+    request_options = dict(kwargs)
+    extra_body = dict(request_options.pop("extra_body", None) or {})
+    requested: dict[str, Any] = {"temperature": temperature}
+
+    for parameter in ("top_p", "top_k"):
+        if parameter in request_options:
+            requested[parameter] = request_options.pop(parameter)
+    for parameter in _SAMPLING_PARAMETERS:
+        if parameter in extra_body:
+            requested[parameter] = extra_body.pop(parameter)
+
+    ignored = {
+        parameter: value
+        for parameter, value in requested.items()
+        if value is not None and not _is_default_sampling_value(parameter, value)
+    }
+    with _warned_sampling_parameters_lock:
+        first_seen = {
+            parameter: value
+            for parameter, value in ignored.items()
+            if parameter not in _warned_sampling_parameters
+        }
+        _warned_sampling_parameters.update(first_seen)
+
+    if first_seen:
+        logger.warning(
+            "Anthropic API version 2026-10-21 no longer accepts sampling parameters; "
+            "not sending %s to %s, which samples with the API defaults instead. "
+            "Shown once per parameter.",
+            ", ".join(f"{parameter}={value!r}" for parameter, value in first_seen.items()),
+            model,
+        )
+
+    if extra_body:
+        request_options["extra_body"] = extra_body
+    return request_options
 
 
 def _effective_max_tokens(model: str, max_tokens: int | None) -> int:
@@ -94,7 +145,6 @@ class AnthropicProvider(BaseLLMProvider):
             )
 
         super().__init__(model, api_key, base_url, timeout, max_retries)
-        self._warned_unsupported_sampling_parameters: set[str] = set()
 
         # Initialize clients
         client_kwargs: dict[str, Any] = {
@@ -133,65 +183,10 @@ class AnthropicProvider(BaseLLMProvider):
 
         return system_prompt, converted
 
-    @staticmethod
-    def _model_supports_sampling_parameters(model: str) -> bool:
-        """Claude 4.7+ removed non-default sampling controls; custom APIs may differ."""
-        if not model.startswith("claude-"):
-            return True
-
-        match = _MODEL_VERSION.match(model)
-        if match is None:
-            # Preserve caller-specified sampling for custom or newly named models.
-            return True
-
-        version = (int(match.group("major")), int(match.group("minor") or 0))
-        return version < (4, 7)
-
-    def _request_options(self, temperature: float, kwargs: dict[str, Any]) -> dict[str, Any]:
-        """Route sampling parameters through SDK 1.x extra_body only when the model accepts them."""
-        request_options = dict(kwargs)
-        extra_body = dict(request_options.pop("extra_body", {}) or {})
-        sampling_options: dict[str, Any] = {"temperature": temperature}
-
-        for parameter in ("top_p", "top_k"):
-            if parameter in request_options:
-                sampling_options[parameter] = request_options.pop(parameter)
-
-        # The SDK documents extra_body as taking precedence over normal request options.
-        for parameter in _SAMPLING_PARAMETERS:
-            if parameter in extra_body:
-                sampling_options[parameter] = extra_body.pop(parameter)
-
-        if self._model_supports_sampling_parameters(self._model):
-            extra_body.update(sampling_options)
-        else:
-            unsupported_options: dict[str, Any] = {}
-            for parameter, value in sampling_options.items():
-                if value is None or _is_default_sampling_value(parameter, value):
-                    continue
-                if parameter not in self._warned_unsupported_sampling_parameters:
-                    unsupported_options[parameter] = value
-                    self._warned_unsupported_sampling_parameters.add(parameter)
-            if unsupported_options:
-                formatted_options = ", ".join(
-                    f"{parameter}={value!r}" for parameter, value in unsupported_options.items()
-                )
-                logger.warning(
-                    "Anthropic model %s ignores non-default sampling parameters (%s); "
-                    "omitting them. Sampling controls have no direct mapping to "
-                    "output_config.effort.",
-                    self._model,
-                    formatted_options,
-                )
-
-        if extra_body:
-            request_options["extra_body"] = extra_body
-        return request_options
-
     def complete(
         self,
         messages: list[Message],
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> LLMResponse:
@@ -208,7 +203,7 @@ class AnthropicProvider(BaseLLMProvider):
             }
             if system_prompt:
                 call_kwargs["system"] = system_prompt
-            call_kwargs.update(self._request_options(temperature, kwargs))
+            call_kwargs.update(_drop_sampling_parameters(self._model, temperature, kwargs))
 
             response = self._client.messages.create(**call_kwargs)
             _handle_stop_reason(self._model, response.stop_reason)
@@ -249,7 +244,7 @@ class AnthropicProvider(BaseLLMProvider):
     async def acomplete(
         self,
         messages: list[Message],
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> LLMResponse:
@@ -266,7 +261,7 @@ class AnthropicProvider(BaseLLMProvider):
             }
             if system_prompt:
                 call_kwargs["system"] = system_prompt
-            call_kwargs.update(self._request_options(temperature, kwargs))
+            call_kwargs.update(_drop_sampling_parameters(self._model, temperature, kwargs))
 
             response = await self._async_client.messages.create(**call_kwargs)
             _handle_stop_reason(self._model, response.stop_reason)
@@ -303,7 +298,7 @@ class AnthropicProvider(BaseLLMProvider):
     def stream(
         self,
         messages: list[Message],
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> Iterator[StreamChunk]:
@@ -318,7 +313,7 @@ class AnthropicProvider(BaseLLMProvider):
             }
             if system_prompt:
                 call_kwargs["system"] = system_prompt
-            call_kwargs.update(self._request_options(temperature, kwargs))
+            call_kwargs.update(_drop_sampling_parameters(self._model, temperature, kwargs))
 
             with self._client.messages.stream(**call_kwargs) as stream:
                 for text in stream.text_stream:
@@ -339,7 +334,7 @@ class AnthropicProvider(BaseLLMProvider):
     async def astream(
         self,
         messages: list[Message],
-        temperature: float = 0.0,
+        temperature: float | None = None,
         max_tokens: int | None = None,
         **kwargs: Any,
     ) -> AsyncIterator[StreamChunk]:
@@ -354,7 +349,7 @@ class AnthropicProvider(BaseLLMProvider):
             }
             if system_prompt:
                 call_kwargs["system"] = system_prompt
-            call_kwargs.update(self._request_options(temperature, kwargs))
+            call_kwargs.update(_drop_sampling_parameters(self._model, temperature, kwargs))
 
             async with self._async_client.messages.stream(**call_kwargs) as stream:
                 async for text in stream.text_stream:

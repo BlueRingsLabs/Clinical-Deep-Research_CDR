@@ -16,7 +16,7 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from types import TracebackType
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
@@ -27,6 +27,14 @@ from cdr.core.schemas import Record
 from cdr.observability import get_tracer
 
 EUTILS_BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+
+# ESearch returns at most 10,000 PMIDs per query.
+ESEARCH_MAX_RETMAX = 10_000
+
+# ESearch order. Without a sort parameter PubMed returns the newest records first,
+# so the default here is "relevance" (Best Match). "pub_date" is newest first by
+# publication date, which carries no usage signal from after the publication date.
+PubMedSort = Literal["relevance", "pub_date"]
 
 
 # Common publication types for filtering
@@ -146,6 +154,7 @@ class PubMedClient:
         literature_cutoff_year: int | None = None,
         publication_types: list[str] | None = None,
         filters: PubMedSearchFilters | None = None,
+        sort: PubMedSort = "relevance",
     ) -> PubMedSearchResult:
         """
         Search PubMed and return PMIDs.
@@ -160,6 +169,9 @@ class PubMedClient:
             literature_cutoff_year: Restrict publication dates through December 31 of this year.
             publication_types: Filter by publication type (legacy).
             filters: Structured filters using PubMedSearchFilters.
+            sort: "relevance" (Best Match) or "pub_date" (newest first). Best Match
+                ranks with present-day usage signals, so literature-cutoff runs use
+                "pub_date" and rank the records locally instead.
 
         Returns:
             Search result with PMIDs and metadata.
@@ -198,11 +210,13 @@ class PubMedClient:
             # Log the full query for reproducibility
             print(f"[PubMed] Full query: {full_query}")
             span.set_attribute("full_query", full_query)
+            span.set_attribute("sort", sort)
 
             params = self._build_params(
                 term=full_query,
-                retmax=str(max_results or self._max_results),
+                retmax=str(min(max_results or self._max_results, ESEARCH_MAX_RETMAX)),
                 usehistory="y",
+                sort=sort,
                 mindate=date_from,
                 maxdate=date_to,
                 datetype="pdat" if (date_from or date_to) else None,

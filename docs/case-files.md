@@ -68,7 +68,10 @@ uv run python -m eval.eval_runner --dataset eval/cases/ --mode online   # real p
 
 For a `retrodiction` Case File, online evaluation passes `literature_cutoff_year` into the run.
 PubMed is restricted by publication date through December 31 of that year; ClinicalTrials.gov is
-omitted for cutoff-constrained runs. This is not a complete historical-information boundary:
+omitted for cutoff-constrained runs. PubMed's Best Match ranking learns from how people search
+today, so it would rank older papers with hindsight. Cutoff runs instead fetch the whole
+pre-cutoff pool, newest first (up to `PUBMED_CUTOFF_POOL_MAX`, 2,000 by default), and rank it
+locally by BM25 on title and abstract against the PICO. This is not a complete historical-information boundary:
 full-text sources and the model's training data may still contain later information, and the report
 records that limitation in its executed-search notes.
 
