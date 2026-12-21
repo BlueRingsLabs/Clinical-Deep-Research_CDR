@@ -25,18 +25,18 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     
     # Orchestration
-    "langgraph>=1.3.2",
-    "langchain-core>=1.9.4",
+    "langgraph>=1.3.4",
+    "langchain-core>=1.9.5",
     
     # Retrieval - Sparse
     "rank-bm25>=0.2.2",
     
     # Retrieval - Dense
     "sentence-transformers>=6.3.0",
-    "qdrant-client>=1.20.0",
+    "qdrant-client>=1.20.1",
     
     # Retrieval - Reranking
-    "transformers>=5.27.0",
+    "transformers>=5.27.1",
     
     # Parsing
     "pymupdf>=2.2",
@@ -52,7 +52,7 @@ dependencies = [
     "anthropic>=2.22.0",
     
     # API
-    "fastapi>=0.167.0",
+    "fastapi>=0.168.3",
     "uvicorn[standard]>=0.56.0",
     
     # HTTP
@@ -80,9 +80,9 @@ dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "hypothesis>=6.170.41",
-    "ruff>=0.17.7",
-    "mypy>=2.4.1",
+    "hypothesis>=6.177.1",
+    "ruff>=0.17.8",
+    "mypy>=2.5.0",
     "pre-commit>=4.7.0",
     "respx>=0.23.1",  # HTTP mocking
     "nest-asyncio>=1.6.0",  # For running async code in nested loops (LOW-F5)
