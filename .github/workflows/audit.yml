@@ -1,0 +1,75 @@
+# Dependency audit: fails when a locked package has a published advisory.
+#
+# Runs when a lock or manifest changes, and weekly, because new advisories land
+# against locks nobody touched (Dependabot's grouped updates only move direct
+# dependencies, so transitive ones can sit on vulnerable versions for months).
+
+name: Dependency audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - ui/package.json
+      - ui/package-lock.json
+      - .github/workflows/audit.yml
+  pull_request:
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - ui/package.json
+      - ui/package-lock.json
+      - .github/workflows/audit.yml
+  schedule:
+    - cron: "17 6 * * 1"  # Mondays 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "22"
+  PIP_AUDIT_VERSION: "2.10.1"
+
+jobs:
+  python:
+    name: Audit Python lock (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Export every group from uv.lock
+        run: uv export --frozen --all-groups --no-emit-project --no-hashes -o requirements-audit.txt
+      # Each ignore needs a reason and a date to look again. Remove it once a fix ships.
+      #   CVE-2026-137940  pillow ImageMath INT32_MIN / -1 crash. No fixed release yet;
+      #                    CDR never calls ImageMath. Revisit 2027-02-01.
+      - name: pip-audit
+        run: |
+          uvx "pip-audit==${PIP_AUDIT_VERSION}" \
+            --requirement requirements-audit.txt \
+            --no-deps --disable-pip --progress-spinner off \
+            --desc on --format columns \
+            --ignore-vuln CVE-2026-137940
+
+  ui:
+    name: Audit UI lock (npm audit)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: npm audit
+        run: npm audit --package-lock-only --audit-level=moderate
