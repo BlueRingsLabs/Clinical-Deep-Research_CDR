@@ -70,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Closed Dependabot PRs for incompatible major bumps: tailwindcss 3→4 ([#19](https://github.com/BlueRingsLabs/Clinical-Deep-Research_CDR/pull/19)), eslint 9→10 ([#20](https://github.com/BlueRingsLabs/Clinical-Deep-Research_CDR/pull/20)), react-dom ([#22](https://github.com/BlueRingsLabs/Clinical-Deep-Research_CDR/pull/22)), react 18→19 ([#29](https://github.com/BlueRingsLabs/Clinical-Deep-Research_CDR/pull/29)). These require migration work and may be addressed in v0.2.0.
+- **The `local-llm` dependency group** (`vllm`, `llama-cpp-python`). CDR never imported either: it talks to local servers over HTTP through the `openai` provider. Installing them into CDR's environment held 70 known vllm vulnerabilities and an old torch in the lock, and vllm caps fastapi below what CDR needs, so it could never be updated. [docs/providers.md](docs/providers.md) now shows how to run vLLM or `llama.cpp` in their own environment.
+
+### Security
+
+- **Known vulnerabilities in the lock cleared.** Dependabot's grouped updates only move direct dependencies, so 28 transitive packages in `uv.lock` had published advisories with fixes available (pypdf, pillow, cryptography, urllib3, requests, python-multipart, pyjwt, mcp, anyio and others). They're upgraded to fixed versions, and with the `local-llm` group gone `pip-audit` over every group reports one advisory, down from 28 packages: pillow's CVE-2026-137940, a crash in `ImageMath` that has no fixed release yet and that CDR doesn't call.
 
 ### Community
 
