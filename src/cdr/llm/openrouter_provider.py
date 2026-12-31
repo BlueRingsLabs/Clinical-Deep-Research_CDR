@@ -180,7 +180,7 @@ class OpenRouterProvider(BaseLLMProvider):
                 if "daily" in error_msg.lower() or "limit" in error_msg.lower():
                     print(f"[OpenRouter] Daily/rate limit hit: {error_msg}")
                     # Wait longer for daily limits
-                    delay = min(60 * (attempt + 1), 300)  # Up to 5 minutes
+                    delay: float = min(60 * (attempt + 1), 300)  # Up to 5 minutes
                 else:
                     delay = min(BASE_DELAY * (2**attempt) + random.uniform(0, 1), MAX_DELAY)
 
@@ -235,7 +235,7 @@ class OpenRouterProvider(BaseLLMProvider):
 
                 if "daily" in error_msg.lower() or "limit" in error_msg.lower():
                     print(f"[OpenRouter] Daily/rate limit hit: {error_msg}")
-                    delay = min(60 * (attempt + 1), 300)
+                    delay: float = min(60 * (attempt + 1), 300)
                 else:
                     delay = min(BASE_DELAY * (2**attempt) + random.uniform(0, 1), MAX_DELAY)
 
