@@ -55,6 +55,19 @@ vLLM (`http://localhost:8000/v1`, so run CDR's API on another port), LM Studio
 (`http://localhost:1234/v1`) and `llama.cpp`'s server work the same way. No `OPENAI_API_KEY` is
 needed when `OPENAI_BASE_URL` is set.
 
+Run the server in its own environment, not CDR's. CDR only talks to it over HTTP, and the
+servers pin their own versions of torch, fastapi and friends. For vLLM, either of:
+
+```bash
+uvx vllm serve Qwen/Qwen3-8B --port 8000
+```
+
+```bash
+docker run --gpus all -p 8000:8000 vllm/vllm-openai --model Qwen/Qwen3-8B
+```
+
+For `llama.cpp`, use its own server: `llama-server -m model.gguf --port 8080`.
+
 A warning about small models: 8B models get through the pipeline but produce thinner claims and
 fail more verification checks. The bundled online runs were made with 8B models on purpose, to
 show the floor rather than the ceiling.
